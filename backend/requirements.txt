@@ -4,6 +4,7 @@ flask-cors
 requests
 beautifulsoup4
 lxml
+yfinance>=0.2.36
 
 pymupdf
 
@@ -24,3 +25,13 @@ python-dotenv
 scikit-learn
 
 tqdm
+
+itsdangerous
+werkzeug
+
+# Screener & Database
+SQLAlchemy>=2.0.0
+psycopg2-binary>=2.9.0
+redis
+pandas-ta
+upstox-python-sdk>=1.4.0

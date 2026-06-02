@@ -1,0 +1,69 @@
+# Environment variables and local secrets
+.env
+.env.local
+.env.*.local
+frontend/.env
+backend/.env
+frontend/.env.development
+frontend/.env.production
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+backend/.venv/
+frontend/node_modules/
+backend/node_modules/
+node_modules/
+
+# Python cache files and directories
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.pyright/
+
+# Databases and large generated data dumps
+*.db
+*.sqlite3
+backend/data/*.db
+backend/data/*.json
+!backend/data/bse_universe_example.json # Keep examples if any
+backend/data/ai_outputs/
+backend/data/chroma_db/
+backend/data/embeddings/
+backend/data/parsed_reports/
+backend/downloads/
+backend/uploads/
+data/
+
+# Build and distribution files
+dist/
+dist-ssr/
+frontend/dist/
+build/
+out/
+
+# Editor and OS settings
+.vscode/
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Temporary logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*

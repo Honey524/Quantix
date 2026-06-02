@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { queryChat } from '../../api/ragApi';
-import { FiMessageSquare, FiSend, FiFileText, FiChevronDown, FiChevronUp, FiCpu, FiTrendingUp } from 'react-icons/fi';
+import { FiMessageSquare, FiSend, FiFileText, FiChevronDown, FiChevronUp, FiCpu, FiTrendingUp, FiAlertTriangle } from 'react-icons/fi';
 import Card from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
@@ -81,9 +81,9 @@ const Chat = () => {
           {sources.map((src, idx) => {
             const isExpanded = expandedIdx === idx;
             // Cosine score display helper
-            const score = src.score ? (src.score * 100).toFixed(0) : '85';
-            const pageNum = src.metadata?.page || src.page || 'N/A';
-            const secName = src.metadata?.section || src.section || 'General';
+            const score = src.similarity_score ? (src.similarity_score * 100).toFixed(0) : (src.score ? (src.score * 100).toFixed(0) : '85');
+            const pageNum = src.page_number || src.metadata?.page || src.page || 'N/A';
+            const secName = src.section || src.metadata?.section || 'General';
 
             return (
               <div key={idx} className="flex flex-col">
@@ -160,7 +160,7 @@ const Chat = () => {
                         <div className="flex h-5 w-5 items-center justify-center rounded bg-zinc-950 border border-zinc-900 flex-shrink-0">
                           <FiCpu className="h-3 w-3 text-violet-400" />
                         </div>
-                        <span className="text-[10px] font-mono text-zinc-400 uppercase">AERA INTEL</span>
+                        <span className="text-[10px] font-mono text-zinc-400 uppercase">QUANTIX INTEL</span>
                         {msg.detectedSection && (
                           <Badge variant="success" className="px-1.5 py-0 text-[9px] font-mono uppercase">
                             Grounded: {msg.detectedSection}
@@ -188,7 +188,7 @@ const Chat = () => {
                 <div className="max-w-3xl w-full bg-zinc-900/40 border border-zinc-800/80 rounded-xl p-5 space-y-3 shadow-md animate-pulse">
                   <div className="flex items-center space-x-2.5">
                     <FiCpu className="h-3 w-3 text-violet-400 animate-spin" />
-                    <span className="text-[10px] font-mono text-zinc-500 uppercase">AERA Synthesis...</span>
+                    <span className="text-[10px] font-mono text-zinc-500 uppercase">Quantix Synthesis...</span>
                   </div>
                   <div className="space-y-2 pt-1">
                     <div className="h-3.5 bg-zinc-800/80 rounded w-11/12" />

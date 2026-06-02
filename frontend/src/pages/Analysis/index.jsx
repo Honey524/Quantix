@@ -1,54 +1,101 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams, useParams } from 'react-router-dom';
 import { useWorkspace } from '../../context/WorkspaceContext';
-import { getAvailableSections, analyzeSection } from '../../api/analysisApi';
-import { FiSliders, FiCpu, FiCheck, FiLoader, FiBookOpen } from 'react-icons/fi';
+import { analyzeSection } from '../../api/analysisApi';
+import { FiSliders, FiCpu, FiCheck, FiLoader, FiBookOpen, FiUpload, FiDatabase } from 'react-icons/fi';
 import Card from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
 import AIInsightBox from '../../components/ai/AIInsightBox';
-import { formatSectionTitle } from '../../components/cards/SectionCard';
+import Modal from '../../components/ui/Modal';
+import LocalUpload from '../../components/upload/LocalUpload';
+import DiscoveryUpload from '../../components/upload/DiscoveryUpload';
+import { formatSectionTitle } from '../../components/cards/sectionCardUtils';
+
+const normalizeAnalysisResponse = (response, sectionId) => {
+  if (response?.available === false) {
+    return {
+      available: true,
+      section: sectionId,
+      section_title: formatSectionTitle(sectionId),
+      analysis: {
+        raw_response: response.message || response.error || 'Analysis is currently unavailable for this section.',
+      },
+    };
+  }
+
+  if (response?.analysis || response?.result?.analysis) {
+    return response;
+  }
+
+  return {
+    available: true,
+    section: sectionId,
+    section_title: formatSectionTitle(sectionId),
+    analysis: {
+      raw_response: 'The analysis engine returned a partial response for this section.',
+    },
+  };
+};
 
 const Analysis = () => {
   const { company, year } = useParams();
-  const { workspaceSections } = useWorkspace();
+  const {
+    workspaceSections,
+    activeCompany,
+    activeYear,
+    activeCompanyTicker,
+    workspaceStats,
+    loadWorkspaceDetails,
+  } = useWorkspace();
   const [searchParams, setSearchParams] = useSearchParams();
-  
-  const [availableList, setAvailableList] = useState([]);
   const [selectedSection, setSelectedSection] = useState('');
   const [analysisCache, setAnalysisCache] = useState({}); // { sectionId: data }
-  
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [isOpenUpload, setIsOpenUpload] = useState(false);
+  const [tabType, setTabType] = useState('discovery');
 
-  // Read query params on mount or param updates
+  const availableList = workspaceSections
+    .filter((section) => section.available)
+    .map((section) => section.section);
+
   useEffect(() => {
-    const loadAvailables = async () => {
-      try {
-        const response = await getAvailableSections();
-        if (response && (response.success || response.available)) {
-          setAvailableList(response.sections || []);
-          
-          // Select default section if query param exists or fallback to first
-          const querySec = searchParams.get('section');
-          if (querySec && response.sections.includes(querySec)) {
-            setSelectedSection(querySec);
-          } else if (response.sections.length > 0) {
-            setSelectedSection(response.sections[0]);
-          }
-        }
-      } catch (err) {
-        console.error('Failed fetching available sections', err);
-      }
-    };
-    
-    loadAvailables();
-  }, [searchParams]);
+    if (!activeCompany || !activeYear) {
+      return;
+    }
+
+    if (!workspaceSections.length && workspaceStats.status === 'idle') {
+      loadWorkspaceDetails();
+    }
+  }, [activeCompany, activeYear, workspaceSections.length, workspaceStats.status, loadWorkspaceDetails]);
+
+  useEffect(() => {
+    if (!availableList.length) {
+      setSelectedSection('');
+      return;
+    }
+
+    const querySec = searchParams.get('section');
+    if (querySec && availableList.includes(querySec)) {
+      setSelectedSection(querySec);
+      return;
+    }
+
+    setSelectedSection((current) => (
+      current && availableList.includes(current) ? current : availableList[0]
+    ));
+  }, [availableList, searchParams]);
 
   // Run or retrieve cached section analysis
   const handleRunAnalysis = async (secId) => {
-    if (!secId || !company || !year) return;
-    
+    const targetCompany = activeCompany || company;
+    const targetYear = activeYear || year;
+
+    if (!secId || !targetCompany || !targetYear) {
+      return;
+    }
+
     setSelectedSection(secId);
     setSearchParams({ section: secId });
     setErrorMsg('');
@@ -59,18 +106,21 @@ const Analysis = () => {
 
     setLoading(true);
     try {
-      const response = await analyzeSection(company, year, secId);
-      if (response) {
-        setAnalysisCache(prev => ({
-          ...prev,
-          [secId]: response
-        }));
-      } else {
-        setErrorMsg('Database failed to deliver AI insights for this section.');
-      }
+      const response = await analyzeSection(targetCompany, targetYear, activeCompanyTicker, secId);
+      const normalized = normalizeAnalysisResponse(response, secId);
+      setAnalysisCache(prev => ({
+        ...prev,
+        [secId]: normalized,
+      }));
     } catch (err) {
       console.error('AI section analysis failed', err);
-      setErrorMsg(err.response?.data?.error || err.message || 'Pipeline error running AI agent.');
+      setAnalysisCache(prev => ({
+        ...prev,
+        [secId]: normalizeAnalysisResponse({
+          available: false,
+          error: err.response?.data?.error || err.message || 'Pipeline error running AI agent.',
+        }, secId),
+      }));
     } finally {
       setLoading(false);
     }
@@ -100,13 +150,14 @@ const Analysis = () => {
         </p>
       </div>
 
-      {/* Workspace Dual Pane */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
+      {/* Workspace Dual Pane OR Upload Prompt */}
+      {availableList.length > 0 ? (
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
         
         {/* Left Side: Chapter list selector */}
         <div className="lg:col-span-1 space-y-3">
           <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider block mb-1">
-            Classified Sections
+            Uploaded Report Sections
           </span>
           <div className="space-y-2">
             {availableList.map((secId) => {
@@ -141,6 +192,11 @@ const Analysis = () => {
                 </button>
               );
             })}
+            {availableList.length === 0 && (
+              <div className="rounded-lg border border-dashed border-zinc-800 bg-zinc-900/10 p-4 text-xs font-mono text-zinc-500">
+                Upload and process a report first. The analysis panel will use the classified sections from that report.
+              </div>
+            )}
           </div>
         </div>
 
@@ -184,7 +240,75 @@ const Analysis = () => {
           )}
         </div>
 
-      </div>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center justify-center py-20 text-center border border-dashed border-zinc-800 rounded-2xl bg-zinc-900/10">
+          <FiDatabase className="w-10 h-10 text-zinc-600 mb-3" />
+          <h4 className="text-zinc-300 font-semibold text-sm">
+            No Documents Uploaded for Analysis
+          </h4>
+          <p className="text-zinc-500 text-xs max-w-md mt-1 mb-6 leading-relaxed">
+            Please upload a corporate annual report PDF or search for public tickers online. Once processed, the AI engine will break it down into analyzable sections.
+          </p>
+          <Button
+            variant="glass"
+            size="sm"
+            onClick={() => setIsOpenUpload(true)}
+            icon={FiUpload}
+          >
+            Upload Corporate Report
+          </Button>
+        </div>
+      )}
+
+      {/* Upload/Index Dialogue Modal */}
+      <Modal
+        isOpen={isOpenUpload}
+        onClose={() => setIsOpenUpload(false)}
+        title="Index Corporate Annual Report"
+        size="lg"
+      >
+        <div className="flex flex-col space-y-4">
+          <div className="flex border-b border-zinc-800">
+            <button
+              onClick={() => setTabType('discovery')}
+              className={`pb-2 px-4 text-sm font-medium transition-all relative ${
+                tabType === 'discovery' ? 'text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              Web Discovery
+              {tabType === 'discovery' && (
+                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-violet-400" />
+              )}
+            </button>
+            <button
+              onClick={() => setTabType('local')}
+              className={`pb-2 px-4 text-sm font-medium transition-all relative ${
+                tabType === 'local' ? 'text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              Local PDF Ingestion
+              {tabType === 'local' && (
+                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-violet-400" />
+              )}
+            </button>
+          </div>
+
+          <div className="py-2">
+            {tabType === 'discovery' ? (
+              <DiscoveryUpload onSuccess={() => {
+                setIsOpenUpload(false);
+                loadWorkspaceDetails();
+              }} />
+            ) : (
+              <LocalUpload onSuccess={() => {
+                setIsOpenUpload(false);
+                loadWorkspaceDetails();
+              }} />
+            )}
+          </div>
+        </div>
+      </Modal>
 
     </div>
   );

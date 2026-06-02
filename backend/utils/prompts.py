@@ -1,6 +1,6 @@
 """
 Centralized Prompt Templates
-for AI Financial Analyzer
+for Quantix Financial Core
 and Financial RAG Chatbot
 """
 

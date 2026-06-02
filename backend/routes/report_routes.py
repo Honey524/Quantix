@@ -6,12 +6,15 @@ from flask import (
 
 import json
 import logging
+import re
 
 from pathlib import Path
 
 from config import (
     GEMINI_API_KEY,
     GEMINI_MODEL,
+    PARSED_REPORTS_DIR,
+    AI_OUTPUTS_DIR,
 )
 
 from services.ai_analyzer import (
@@ -43,6 +46,7 @@ report_bp = Blueprint(
 analyzer = AIAnalyzer(
     api_key=GEMINI_API_KEY,
     model_name=GEMINI_MODEL,
+    output_dir=str(AI_OUTPUTS_DIR),
 )
 
 
@@ -97,6 +101,37 @@ def get_available_sections():
 
 
 # =========================================================
+# FUZZY REPORT FILE FINDER
+# =========================================================
+
+def _find_report_file(company_name: str, year: str):
+    safe_company = re.sub(r"[^a-zA-Z0-9_\-]", "_", company_name.strip())
+    safe_company = re.sub(r"_+", "_", safe_company)
+
+    # 1. Exact match
+    exact_path = PARSED_REPORTS_DIR / f"{safe_company}_{year}_sections.json"
+    if exact_path.exists():
+        return exact_path
+
+    # 2. Fuzzy: keyword + year match
+    company_keywords = [
+        token.lower()
+        for token in re.split(r"[_\- ]+", safe_company)
+        if len(token) > 2 and token.lower() not in {"ltd", "limited", "pvt", "inc", "bank"}
+    ]
+    year_str = str(year)
+
+    for f in PARSED_REPORTS_DIR.glob("*_sections.json"):
+        stem = f.stem.lower()
+        if year_str not in stem:
+            continue
+        if all(kw in stem for kw in company_keywords):
+            return f
+
+    return None
+
+
+# =========================================================
 # ANALYZE SINGLE SECTION
 # =========================================================
 
@@ -126,14 +161,17 @@ def analyze_section():
             "section_name"
         ) or data.get("section")
 
-        # Fallback to resolve standard file names from company_name and year parameters
         company_name = data.get("company_name")
         year = data.get("year")
+
         if not classified_file and company_name and year:
-            import re
-            safe_company = re.sub(r"[^a-zA-Z0-9_\-]", "_", str(company_name).strip())
-            safe_company = re.sub(r"_+", "_", safe_company)
-            classified_file = f"data/parsed_reports/{safe_company}_{year}_sections.json"
+            found_path = _find_report_file(company_name, year)
+            if found_path:
+                classified_file = str(found_path)
+            else:
+                safe_company = re.sub(r"[^a-zA-Z0-9_\-]", "_", str(company_name).strip())
+                safe_company = re.sub(r"_+", "_", safe_company)
+                classified_file = str(PARSED_REPORTS_DIR / f"{safe_company}_{year}_sections.json")
 
         save_output = data.get(
             "save_output",
@@ -258,6 +296,18 @@ def analyze_multiple_sections():
             [],
         )
 
+        company_name = data.get("company_name")
+        year = data.get("year")
+
+        if not classified_file and company_name and year:
+            found_path = _find_report_file(company_name, year)
+            if found_path:
+                classified_file = str(found_path)
+            else:
+                safe_company = re.sub(r"[^a-zA-Z0-9_\-]", "_", str(company_name).strip())
+                safe_company = re.sub(r"_+", "_", safe_company)
+                classified_file = str(PARSED_REPORTS_DIR / f"{safe_company}_{year}_sections.json")
+
         save_output = data.get(
             "save_output",
             True,
@@ -272,7 +322,7 @@ def analyze_multiple_sections():
             return jsonify({
                 "success": False,
                 "error":
-                    "classified_file is required",
+                    "classified_file (or company_name & year) is required",
             }), 400
 
         if not sections:
@@ -403,6 +453,18 @@ def analyze_all_sections():
             "classified_file"
         )
 
+        company_name = data.get("company_name")
+        year = data.get("year")
+
+        if not classified_file and company_name and year:
+            found_path = _find_report_file(company_name, year)
+            if found_path:
+                classified_file = str(found_path)
+            else:
+                safe_company = re.sub(r"[^a-zA-Z0-9_\-]", "_", str(company_name).strip())
+                safe_company = re.sub(r"_+", "_", safe_company)
+                classified_file = str(PARSED_REPORTS_DIR / f"{safe_company}_{year}_sections.json")
+
         save_output = data.get(
             "save_output",
             True,
@@ -417,7 +479,7 @@ def analyze_all_sections():
             return jsonify({
                 "success": False,
                 "error":
-                    "classified_file is required",
+                    "classified_file (or company_name & year) is required",
             }), 400
 
         classified_path = Path(

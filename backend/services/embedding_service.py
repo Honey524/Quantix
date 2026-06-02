@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from pathlib import Path
 from typing import List, Dict, Any
 
@@ -62,8 +63,16 @@ class EmbeddingService:
         company_name = classified_data.get(
             "company_name"
         )
+        if company_name:
+            company_name = re.sub(r"[^a-zA-Z0-9_\-]", "_", company_name.strip())
+            company_name = re.sub(r"_+", "_", company_name)
 
         year = classified_data.get("year")
+        if year is not None:
+            try:
+                year = int(year)
+            except (ValueError, TypeError):
+                pass
 
         sections = classified_data.get(
             "sections",

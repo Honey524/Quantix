@@ -1,18 +1,19 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { useAuth } from '../../context/AuthContext';
 import { searchCompanies } from '../../api/systemApi';
-import { FiSearch, FiUploadCloud, FiCpu, FiPlus, FiAlertCircle } from 'react-icons/fi';
+import BSE_COMPANIES from '../../data/bse_companies';
+import { FiSearch, FiUploadCloud, FiCpu, FiLogOut } from 'react-icons/fi';
 import Button from '../ui/Button';
-import Badge from '../ui/Badge';
 import Modal from '../ui/Modal';
 import LocalUpload from '../upload/LocalUpload';
 import DiscoveryUpload from '../upload/DiscoveryUpload';
 
 const Navbar = () => {
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const { 
-    activeCompany, 
     activeYear, 
     systemHealth,
     setWorkspace 
@@ -27,26 +28,84 @@ const Navbar = () => {
 
   const dropdownRef = useRef(null);
 
-  // Handle autocomplete search
+  // Handle autocomplete search — hybrid: fast local + live BSE API for full 5,900+ coverage
   useEffect(() => {
     if (!searchQuery.trim()) {
       setSuggestions([]);
+      setShowDropdown(false);
+      return;
+    }
+
+    setIsSearching(true);
+
+    // ── 1. Instant local filtering from static BSE registry ──
+    const q = searchQuery.trim().toLowerCase();
+    
+    const localMatches = BSE_COMPANIES.map((c) => {
+      const symbolLower = c.symbol.toLowerCase();
+      const infoLower = c.info.toLowerCase();
+      const baseSymbol = symbolLower.split('.')[0];
+      
+      let score = 0;
+      
+      if (baseSymbol === q) score = 100;
+      else if (symbolLower === q) score = 95;
+      else if (infoLower === q) score = 90;
+      else if (baseSymbol.startsWith(q)) score = 80;
+      else if (infoLower.startsWith(q)) score = 75;
+      else if (infoLower.split(/\s+/).some(word => word.startsWith(q))) score = 70;
+      else if (baseSymbol.includes(q)) score = 50;
+      else if (infoLower.includes(q)) score = 45;
+      
+      return { c, score };
+    })
+    .filter(item => item.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 30)
+    .map(item => ({ symbol: item.c.symbol, info: item.c.info, exchange: item.c.exchange }));
+
+    // Show local results immediately (no delay)
+    setSuggestions(localMatches);
+    if (localMatches.length > 0) {
+      setIsSearching(false);
+    }
+
+    // ── 2. Live BSE API search to cover ALL 5,900+ companies ──
+    // Only fires after 400ms debounce and when query is >= 2 chars
+    if (searchQuery.trim().length < 2) {
+      setIsSearching(false);
       return;
     }
 
     const delayDebounce = setTimeout(async () => {
-      setIsSearching(true);
       try {
         const data = await searchCompanies(searchQuery);
-        if (data && data.suggestions) {
-          setSuggestions(data.suggestions);
+        if (data && data.suggestions && data.suggestions.length > 0) {
+          // Merge API results with local results, avoiding duplicates
+          const existingSymbols = new Set(localMatches.map(m => m.symbol.toLowerCase()));
+          const apiResults = data.suggestions
+            .filter(s => !existingSymbols.has((s.symbol || '').toLowerCase()))
+            .map(s => ({ symbol: s.symbol, info: s.info, exchange: s.exchange || 'BSE' }));
+          
+          setSuggestions(prev => {
+            // Keep local results at the top, append new API-only results
+            const merged = [...prev];
+            const mergedSymbols = new Set(merged.map(m => m.symbol.toLowerCase()));
+            for (const item of apiResults) {
+              if (!mergedSymbols.has(item.symbol.toLowerCase())) {
+                merged.push(item);
+                mergedSymbols.add(item.symbol.toLowerCase());
+              }
+            }
+            return merged.slice(0, 50);
+          });
         }
       } catch (err) {
-        console.error('Autocomplete query failed', err);
+        console.error('Live BSE search failed (local results still shown)', err);
       } finally {
         setIsSearching(false);
       }
-    }, 300);
+    }, 400);
 
     return () => clearTimeout(delayDebounce);
   }, [searchQuery]);
@@ -65,29 +124,38 @@ const Navbar = () => {
   const handleSelectSuggestion = (sug) => {
     // Standard default year for research view is 2024 if not already selected
     const year = activeYear || '2024';
-    setWorkspace(sug.symbol, year, sug.symbol);
+    // store human-friendly company name as activeCompany so backend file lookup matches
+    setWorkspace(sug.info, year, sug.symbol);
     setSearchQuery('');
     setSuggestions([]);
     setShowDropdown(false);
-    navigate(`/workspace/${sug.symbol}/${year}/overview`);
+    // Navigate using the human-friendly company name so backend file lookup matches
+    navigate(`/workspace/${encodeURIComponent(sug.info)}/${year}/overview`);
   };
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6">
+      <div className="w-full flex h-16 items-center justify-between px-6 lg:px-8">
         
-        {/* Logo */}
-        <Link to="/" className="flex items-center space-x-3 group">
+        {/* Left Section: Logo & Nav */}
+        <div className="flex items-center xl:gap-8 gap-4">
+          <Link to="/app" className="flex items-center space-x-3 group shrink-0">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 border border-zinc-800 transition-all group-hover:border-zinc-700">
             <FiCpu className="h-5 w-5 text-violet-400" />
           </div>
           <span className="font-sans font-bold tracking-tight text-zinc-100 text-lg group-hover:text-white">
-            AERA <span className="text-zinc-500 font-normal">Intelligence</span>
+            QUANTIX <span className="text-zinc-500 font-normal">Intelligence</span>
           </span>
         </Link>
 
-        {/* Company Auto Search */}
-        <div className="relative flex-1 max-w-md mx-8" ref={dropdownRef}>
+        <div className="hidden lg:flex items-center space-x-6">
+          <Link to="/app" className="text-sm font-medium text-zinc-400 hover:text-zinc-100 transition-colors">Dashboard</Link>
+          <Link to="/screener" className="text-sm font-medium text-zinc-400 hover:text-zinc-100 transition-colors">Alpha Radar</Link>
+        </div>
+        </div>
+
+        {/* Center: Search */}
+        <div className="relative flex-1 max-w-md mx-4 lg:mx-8" ref={dropdownRef}>
           <div className="relative group">
             <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
               <FiSearch className="h-4 w-4 text-zinc-400 group-focus-within:text-violet-400" />
@@ -97,7 +165,13 @@ const Navbar = () => {
               placeholder="Search companies or stocks (e.g. TCS, Reliance)..."
               value={searchQuery}
               onChange={(e) => {
-                setSearchQuery(e.target.value);
+                const v = e.target.value;
+                setSearchQuery(v);
+                if (!v.trim()) {
+                  setSuggestions([]);
+                  setShowDropdown(false);
+                  return;
+                }
                 setShowDropdown(true);
               }}
               onFocus={() => setShowDropdown(true)}
@@ -111,7 +185,7 @@ const Navbar = () => {
               {isSearching ? (
                 <div className="p-4 text-zinc-400 text-xs text-center flex items-center justify-center">
                   <div className="animate-spin rounded-full h-3 w-3 border-b border-zinc-400 mr-2" />
-                  Searching NSE database...
+                  Searching all BSE companies...
                 </div>
               ) : suggestions.length > 0 ? (
                 <ul className="max-h-60 overflow-y-auto">
@@ -140,8 +214,8 @@ const Navbar = () => {
           )}
         </div>
 
-        {/* Global CTAs & Health Status */}
-        <div className="flex items-center space-x-4">
+        {/* Right Section: Global CTAs & Health Status */}
+        <div className="flex items-center space-x-4 shrink-0">
           {/* Health indicator */}
           <div className="flex items-center space-x-2">
             <span className="relative flex h-2 w-2">
@@ -166,6 +240,39 @@ const Navbar = () => {
           >
             Index Report
           </Button>
+
+          <div className="hidden md:flex items-center gap-3 rounded-full border border-zinc-800 bg-zinc-900/70 px-2 py-1.5">
+            {user?.picture ? (
+              <img
+                src={user.picture}
+                alt={user.name || user.email}
+                className="h-8 w-8 rounded-full border border-zinc-700 object-cover"
+              />
+            ) : (
+              <div className="flex h-8 w-8 items-center justify-center rounded-full border border-zinc-700 bg-violet-500/15 text-xs font-semibold text-violet-200">
+                {user?.name?.charAt(0) || 'U'}
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="max-w-36 truncate text-sm font-medium text-zinc-100">
+                {user?.name || 'Analyst'}
+              </p>
+              <p className="max-w-36 truncate text-xs text-zinc-500">
+                {user?.email || 'Google account'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                logout();
+                navigate('/login');
+              }}
+              className="rounded-full border border-zinc-800 p-2 text-zinc-400 transition hover:border-zinc-700 hover:text-zinc-100"
+              aria-label="Log out"
+            >
+              <FiLogOut className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
       </div>

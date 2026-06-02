@@ -31,6 +31,8 @@ class AIAnalyzer:
         "shareholding_pattern",
         "related_party_transactions",
         "segment_reporting",
+        "capex_expansion",
+        "auditor_report",
     ]
 
     SECTION_TITLES = {
@@ -57,12 +59,18 @@ class AIAnalyzer:
 
         "segment_reporting":
             "Segment Reporting",
+            
+        "capex_expansion":
+            "Capital Expenditure & Expansion",
+            
+        "auditor_report":
+            "Auditor's Report",
     }
 
     def __init__(
         self,
         api_key: str,
-        model_name: str = "gemini-1.5-flash",
+        model_name: str = "gemini-2.5-flash",
         output_dir: str = "data/ai_outputs",
     ) -> None:
 
@@ -459,11 +467,29 @@ Segment Reporting:
 """,
         }
 
-        return prompts.get(
+        base_prompt = prompts.get(
             section_name,
             f"Analyze this section:\n\n"
             f"{section_text}",
         )
+
+        json_instructions = """
+
+CRITICAL REQUIREMENT: You MUST format your entire response as a valid JSON object. Do not include any markdown formatting blocks like ```json or anything else. Just the raw JSON object. Use the following schema exactly:
+{
+  "summary": "A 2-3 paragraph executive summary of the section.",
+  "strategic_findings": ["Finding 1", "Finding 2", "Finding 3"],
+  "key_metrics": ["Metric 1", "Metric 2"],
+  "red_flags": ["Red flag 1", "Red flag 2"],
+  "chart_type": "bar", // MUST be one of: "bar", "line", "pie", or "radar". Choose the best fit for the data.
+  "chart_title": "A title for the visualization",
+  "chart_data": [
+    {"label": "Label 1", "value": 10},
+    {"label": "Label 2", "value": 20}
+  ] // Extract 3 to 6 key numerical data points from the text to visualize. If no numbers exist, make a proxy metric (like risk severity 1-10) and visualize it.
+}
+"""
+        return base_prompt + json_instructions
 
     # =========================================================
     # GENERATE AI RESPONSE
@@ -472,7 +498,7 @@ Segment Reporting:
     def generate_response(
         self,
         prompt: str,
-    ) -> str:
+    ) -> Dict[str, Any]:
 
         try:
 
@@ -480,7 +506,22 @@ Segment Reporting:
                 prompt
             )
 
-            return response.text.strip()
+            text = response.text.strip()
+            # Strip markdown block if present
+            if text.startswith("```json"):
+                text = text[7:]
+            if text.startswith("```"):
+                text = text[3:]
+            if text.endswith("```"):
+                text = text[:-3]
+            text = text.strip()
+
+            try:
+                parsed_json = json.loads(text)
+                return parsed_json
+            except json.JSONDecodeError:
+                logger.warning("Failed to decode JSON from Gemini response, returning raw")
+                return {"raw_response": text}
 
         except Exception as e:
 
@@ -488,9 +529,7 @@ Segment Reporting:
                 "Gemini generation failed"
             )
 
-            return (
-                f"AI analysis failed: {str(e)}"
-            )
+            return {"raw_response": f"AI analysis failed: {str(e)}"}
 
     # =========================================================
     # EXTRACT SECTION TEXT

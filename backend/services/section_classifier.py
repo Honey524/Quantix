@@ -127,7 +127,7 @@ class SectionClassifier:
 
         classified_sections = {}
 
-        for section_name in self.SECTION_PATTERNS.keys():
+        for section_name in list(self.SECTION_PATTERNS.keys()) + ["general"]:
 
             classified_sections[section_name] = {
                 "pages": [],
@@ -148,6 +148,9 @@ class SectionClassifier:
                 continue
 
             detected_sections = self.detect_sections(text)
+
+            if not detected_sections:
+                detected_sections = ["general"]
 
             for section in detected_sections:
 
@@ -186,8 +189,9 @@ class SectionClassifier:
 
         if save_output:
 
+            file_name = parsed_pdf_data.get("file_name") or "unknown_file.pdf"
             output_name = (
-                Path(parsed_pdf_data.get("file_name")).stem
+                Path(str(file_name)).stem
             )
 
             self.save_classification(

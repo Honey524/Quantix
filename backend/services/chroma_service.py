@@ -1,4 +1,5 @@
 import logging
+import re
 from pathlib import Path
 from typing import Dict, List, Any
 
@@ -233,7 +234,6 @@ class ChromaService:
         filters = {}
 
         if company_name:
-            import re
             safe_company = re.sub(r"[^a-zA-Z0-9_\-]", "_", company_name.strip())
             safe_company = re.sub(r"_+", "_", safe_company)
             filters["company_name"] = safe_company
@@ -254,7 +254,7 @@ class ChromaService:
 
     def format_results(
         self,
-        results: Dict[str, Any],
+        results: Any,
     ) -> List[Dict[str, Any]]:
 
         formatted_results = []
@@ -340,7 +340,7 @@ class ChromaService:
 
     def format_get_results(
         self,
-        results: Dict[str, Any],
+        results: Any,
     ) -> List[Dict[str, Any]]:
 
         formatted_results = []
@@ -419,7 +419,7 @@ class ChromaService:
 
         try:
 
-            where_filter = {
+            where_filter: Dict[str, Any] = {
                 "company_name":
                     company_name
             }

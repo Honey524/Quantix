@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { deleteCompanyData } from '../../api/systemApi';
 import { FiTrash2, FiFileText, FiDatabase, FiCheck, FiLoader, FiAlertTriangle } from 'react-icons/fi';

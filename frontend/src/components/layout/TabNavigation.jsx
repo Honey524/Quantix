@@ -1,7 +1,6 @@
-import React from 'react';
 import { NavLink, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { FiPieChart, FiGrid, FiSliders, FiMessageSquare, FiTrendingUp } from 'react-icons/fi';
+import { FiPieChart, FiGrid, FiSliders, FiMessageSquare, FiActivity } from 'react-icons/fi';
 
 const TabNavigation = () => {
   const { company, year } = useParams();
@@ -34,11 +33,12 @@ const TabNavigation = () => {
       icon: FiMessageSquare,
     },
     {
-      id: 'system',
-      name: 'Technical Monitor',
-      path: `/workspace/${company}/${year}/system`,
-      icon: FiTrendingUp,
+      id: 'monitoring',
+      name: 'Monitoring',
+      path: `/workspace/${company}/${year}/monitoring`,
+      icon: FiActivity,
     },
+
   ];
 
   return (

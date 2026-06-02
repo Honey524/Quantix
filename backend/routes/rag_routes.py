@@ -17,6 +17,10 @@ from services.chatbot_service import (
     ChatbotService,
 )
 
+from services.stock_service import (
+    NSEStockFetcher,
+)
+
 
 rag_bp = Blueprint(
     "rag",
@@ -101,6 +105,37 @@ def chat():
         )
 
         # ----------------------------------------------------
+        # REAL-TIME MARKET DATA FETCHING
+        # ----------------------------------------------------
+        market_context = ""
+        market_keywords = ["price", "open", "close", "high", "low", "market cap", "volume", "pe ratio", "p/e", "valuation", "shares", "stock", "trade"]
+        
+        if company_name and any(k in query.lower() for k in market_keywords):
+            try:
+                fetcher = NSEStockFetcher()
+                matches = fetcher.search_company(company_name)
+                if matches:
+                    best = fetcher.pick_best_match(company_name, matches)
+                    fin = fetcher.get_yahoo_basic_financials(best)
+                    
+                    mc = []
+                    mc.append(f"Company: {fin.get('matched_company')}")
+                    mc.append(f"Current Price: {fin.get('last_price')}")
+                    mc.append(f"Open: {fin.get('open')}")
+                    mc.append(f"Previous Close: {fin.get('previous_close')}")
+                    mc.append(f"Day High: {fin.get('day_high')}")
+                    mc.append(f"Day Low: {fin.get('day_low')}")
+                    mc.append(f"52 Week High: {fin.get('week_52_high')}")
+                    mc.append(f"52 Week Low: {fin.get('week_52_low')}")
+                    mc.append(f"Market Cap (Cr): {fin.get('market_cap_cr')}")
+                    mc.append(f"P/E Ratio: {fin.get('pe_ratio')}")
+                    mc.append(f"Volume (Lakh): {fin.get('daily_traded_volume_lakh')}")
+                    
+                    market_context = "\n".join(mc)
+            except Exception as e:
+                pass # Silently fail and fallback to standard RAG if Yahoo Finance fails
+
+        # ----------------------------------------------------
         # CHATBOT RESPONSE
         # ----------------------------------------------------
 
@@ -110,6 +145,8 @@ def chat():
 
                 context=
                     rag_result["context"],
+                    
+                market_context=market_context,
             )
         )
 

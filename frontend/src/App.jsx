@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
 import { WorkspaceProvider } from './context/WorkspaceContext';
 import { AppRoutes } from './routes';
 import './App.css';
@@ -7,9 +8,11 @@ import './App.css';
 function App() {
   return (
     <BrowserRouter>
-      <WorkspaceProvider>
-        <AppRoutes />
-      </WorkspaceProvider>
+      <AuthProvider>
+        <WorkspaceProvider>
+          <AppRoutes />
+        </WorkspaceProvider>
+      </AuthProvider>
     </BrowserRouter>
   );
 }

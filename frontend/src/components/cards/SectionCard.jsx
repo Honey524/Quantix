@@ -1,23 +1,8 @@
-import React from 'react';
 import { FiBookOpen, FiArrowRight, FiCheckCircle, FiInfo } from 'react-icons/fi';
 import Card from '../ui/Card';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
-
-// Formatting section IDs to beautiful readable titles
-export const formatSectionTitle = (secId) => {
-  const titles = {
-    mdna: "Management's Discussion & Analysis (MD&A)",
-    financial_statements: "Financial Statements & Consolidated Sheets",
-    notes_to_accounts: "Notes & Supplementary Disclosures",
-    risk_factors: "Material Risk Factors & Uncertainties",
-    corporate_governance: "Corporate Governance & Ethics Report",
-    shareholding_pattern: "Capital Structure & Shareholding",
-    related_party_transactions: "Related Party Agreements & Disclosures",
-    segment_reporting: "Segment Performance & Revenue Breakdown"
-  };
-  return titles[secId] || secId.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
-};
+import { formatSectionTitle } from './sectionCardUtils';
 
 const SectionCard = ({ sectionData, onAnalyze }) => {
   const { section, pages = [], available } = sectionData;

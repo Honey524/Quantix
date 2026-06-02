@@ -14,20 +14,23 @@ export const processReport = async (file, companyName, year) => {
   return response.data;
 };
 
-export const discoverAndProcess = async (companyName, year) => {
+export const discoverAndProcess = async (companyName, year, ticker = '') => {
   const response = await api.post('/discover-and-process', {
     company_name: companyName,
     year: year,
+    ticker: ticker,
   });
   return response.data;
 };
 
-export const getReportSections = async (companyName, year) => {
+export const getReportSections = async (companyName, year, ticker = '') => {
   const response = await api.get('/report-sections', {
     params: {
       company_name: companyName,
       year: year,
+      ticker: ticker,
     },
   });
   return response.data;
 };
+

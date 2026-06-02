@@ -1,10 +1,12 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { getVectorStats, getFinancialHealth } from '../api/systemApi';
-import { getReportSections } from '../api/reportApi';
+import { getReportSections, discoverAndProcess } from '../api/reportApi';
+import { useAuth } from './AuthContext';
 
 const WorkspaceContext = createContext(undefined);
 
 export const WorkspaceProvider = ({ children }) => {
+  const { isAuthenticated } = useAuth();
   const [activeCompany, setActiveCompany] = useState(() => {
     return localStorage.getItem('activeCompany') || '';
   });
@@ -96,7 +98,7 @@ export const WorkspaceProvider = ({ children }) => {
     
     try {
       setWorkspaceStats(prev => ({ ...prev, status: 'loading' }));
-      const response = await getReportSections(activeCompany, activeYear);
+      const response = await getReportSections(activeCompany, activeYear, activeCompanyTicker);
       if (response && response.available) {
         setWorkspaceSections(response.sections || []);
         // Determine total pages/chunks by checking actual section arrays
@@ -117,22 +119,86 @@ export const WorkspaceProvider = ({ children }) => {
       }
     } catch (err) {
       console.error('Error loading workspace sections', err);
+      // If the processed report file is not found, trigger auto-discovery but do it asynchronously
+      const statusCode = err?.response?.status || null;
+      if (statusCode === 404) {
+        // mark processing and fire-and-forget discovery so UI doesn't block
+        setWorkspaceStats(prev => ({ ...prev, status: 'processing' }));
+
+        (async () => {
+          try {
+            await discoverAndProcess(activeCompany, activeYear, activeCompanyTicker).catch(e => {
+              console.debug('discoverAndProcess returned error (non-fatal):', e);
+            });
+          } catch (e) {
+            console.debug('discoverAndProcess failed (background):', e);
+          }
+        })();
+
+        // Fast background polling: check quickly and often for up to ~30s
+        const pollInterval = 2000; // 2s
+        const maxPolls = 15; // ~30s
+        let polls = 0;
+        const pollId = setInterval(async () => {
+          polls += 1;
+          try {
+            const retryResp = await getReportSections(activeCompany, activeYear, activeCompanyTicker);
+            if (retryResp && retryResp.available) {
+              setWorkspaceSections(retryResp.sections || []);
+              setWorkspaceStats(prev => ({ ...prev, status: 'success' }));
+              clearInterval(pollId);
+            } else if (polls >= maxPolls) {
+              setWorkspaceStats(prev => ({ ...prev, status: 'error' }));
+              clearInterval(pollId);
+            }
+          } catch (retryErr) {
+            if (polls >= maxPolls) {
+              setWorkspaceStats(prev => ({ ...prev, status: 'error' }));
+              clearInterval(pollId);
+            }
+            // otherwise ignore and continue polling
+          }
+        }, pollInterval);
+
+        return;
+      }
+
       setWorkspaceStats(prev => ({ ...prev, status: 'error' }));
+      return;
     }
   };
 
   useEffect(() => {
+    if (!isAuthenticated) {
+      clearWorkspace();
+      setIndexedCompanies([]);
+      setSystemHealth({
+        available: false,
+        services: {
+          pdf_parser: false,
+          section_classifier: false,
+          embedding_service: false,
+          chroma_service: false,
+        }
+      });
+      return undefined;
+    }
+
     fetchStats();
     fetchHealth();
     
     // Poll health check every 30 seconds
     const interval = setInterval(fetchHealth, 30000);
     return () => clearInterval(interval);
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+
     loadWorkspaceDetails();
-  }, [activeCompany, activeYear]);
+  }, [activeCompany, activeYear, isAuthenticated]);
 
   return (
     <WorkspaceContext.Provider

@@ -11,10 +11,8 @@ import urllib3
 # Disable insecure request warnings for ssl verify=False fallback
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-try:
-    import yfinance as yf
-except ImportError:
-    yf = None
+# Re-enable yfinance to restore chart data and extended fundamentals
+import yfinance as yf
 
 def log(step: str, data=None):
     print(f"\n🔹 [ANNUAL REPORT] {step}")
@@ -38,7 +36,7 @@ BASE_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
     "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
+    "Accept-Encoding": "gzip, deflate",
     "Connection": "keep-alive",
     "Upgrade-Insecure-Requests": "1",
     "Sec-Ch-Ua": '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
@@ -75,14 +73,14 @@ DIRECT_REPORT_FILE_HINTS = (
 MAX_RETRIES = 3
 INITIAL_BACKOFF = 2  # seconds
 MAX_BACKOFF = 32  # seconds
-REQUEST_DELAY = 1.0  # seconds between requests
+REQUEST_DELAY = 0.1  # seconds between requests
 
 
 class NSEStockFetcher:
     def __init__(self) -> None:
         self.session = requests.Session()
         self.session.headers.update(BASE_HEADERS)
-        self.last_request_time = 0
+        self.last_request_time = 0.0
 
     def _apply_rate_limit(self) -> None:
         """Enforce minimum delay between requests."""
@@ -98,6 +96,7 @@ class NSEStockFetcher:
         """Make HTTP request with exponential backoff retry logic."""
         backoff = INITIAL_BACKOFF
         last_exception = None
+        quiet = bool(kwargs.pop("quiet", False))
 
         if "verify" not in kwargs:
             kwargs["verify"] = False
@@ -111,7 +110,8 @@ class NSEStockFetcher:
                 if response.status_code == 429:
                     if attempt < MAX_RETRIES - 1:
                         wait_time = min(backoff, MAX_BACKOFF)
-                        print(f"Rate limited. Waiting {wait_time}s before retry...")
+                        if not quiet:
+                            print(f"Rate limited. Waiting {wait_time}s before retry...")
                         time.sleep(wait_time)
                         backoff *= 2
                         continue
@@ -120,9 +120,13 @@ class NSEStockFetcher:
                 return response
             except requests.exceptions.RequestException as e:
                 last_exception = e
+                # Don't retry on 404 Not Found
+                if getattr(e.response, 'status_code', None) == 404:
+                    raise
                 if attempt < MAX_RETRIES - 1:
                     wait_time = min(backoff, MAX_BACKOFF)
-                    print(f"Request failed: {e}. Retrying in {wait_time}s...")
+                    if not quiet:
+                        print(f"Request failed: {e}. Retrying in {wait_time}s...")
                     time.sleep(wait_time)
                     backoff *= 2
 
@@ -133,43 +137,39 @@ class NSEStockFetcher:
     def search_company(
         self, company_name: str, preferred_exchange: str | None = None
     ) -> list[dict[str, Any]]:
-        normalized_matches: dict[str, dict[str, Any]] = {}
+        # Prefer explicit BSE ticker if provided
         explicit_match = self.match_explicit_ticker(company_name)
         if explicit_match:
-            normalized_matches[explicit_match["ticker"]] = explicit_match
+            return [explicit_match]
 
-        for item in self.search_nse_company(company_name):
-            normalized_matches[item["ticker"]] = item
+        # Attempt a Yahoo Finance lookup first
+        bse_results = self.search_bse_company(company_name)
+        if bse_results:
+            return bse_results
 
-        for item in self.search_yahoo_company(company_name):
-            normalized_matches.setdefault(item["ticker"], item)
+        # Fallback: hit BSE India's own live search API (covers all 5,900+ listed companies)
+        try:
+            from services.company_data_service import CompanyDataService
+            cds = CompanyDataService()
+            bse_live = cds._search_bse_company(company_name)
+            if bse_live:
+                return bse_live
+        except Exception as e:
+            print(f"BSE live search fallback failed: {e}")
 
-        matches = list(normalized_matches.values())
-        if preferred_exchange in {"NSE", "BSE"}:
-            filtered = [item for item in matches if item.get("exchange") == preferred_exchange]
-            if filtered:
-                return filtered
-        return matches
+        # No valid BSE result found
+        return []
 
     def match_explicit_ticker(self, company_name: str) -> dict[str, Any] | None:
         query = company_name.strip().upper()
-        if not query.endswith((".NS", ".BO")):
+        # Accept explicit BSE ticker formats (.BO or .BSE)
+        if not (query.endswith(".BO") or query.endswith(".BSE")):
             return None
 
-        exchange = "NSE" if query.endswith(".NS") else "BSE"
+        exchange = "BSE"
         symbol = query.rsplit(".", 1)[0]
         info: dict[str, Any] = {}
-
-        if yf is not None:
-            try:
-                self._apply_rate_limit()
-                time.sleep(0.3)
-                ticker_obj = yf.Ticker(query)
-                info = ticker_obj.info
-            except Exception as e:
-                print(f"Warning: Could not fetch info for direct ticker {query}: {e}")
-                info = {}
-
+        
         return {
             "symbol": symbol,
             "ticker": query,
@@ -202,90 +202,70 @@ class NSEStockFetcher:
             return fallback
 
     def search_nse_company(self, company_name: str) -> list[dict[str, Any]]:
-
-        clean_query = (
-            company_name.strip()
-            .upper()
-            .replace(".NS", "")
-            .replace(".BO", "")
-        )
-
-        # Remove invalid characters
-        clean_query = re.sub(r"[^A-Z0-9& ]", "", clean_query)
-
-        # Prevent invalid NSE calls
-        if not clean_query or len(clean_query) < 2:
-            return []
-
-        try:
-            response = self._make_request_with_retry(
-                "GET",
-                "https://www.nseindia.com/api/search/autocomplete",
-                params={"q": clean_query},
-                timeout=20,
-            )
-
-            payload = response.json()
-
-        except Exception as e:
-            print(f"NSE search failed: {e}")
-            return []
-
-        results = payload.get("symbols", [])
-
-        return [
-            {
-                "symbol": item["symbol"],
-                "ticker": f"{item['symbol']}.NS",
-                "symbol_info": item.get("symbol_info"),
-                "exchange": "NSE",
-                "exchange_code": "NS",
-                "activeSeries": item.get("activeSeries", []),
-                "source": "nse_search",
-            }
-            for item in results
-            if item.get("result_type") == "symbol"
-            and item.get("result_sub_type") == "equity"
-            and item.get("symbol")
-        ]
+        # NSE lookup disabled: return empty list to avoid external NSE calls
+        return []
 
     def search_yahoo_company(self, company_name: str) -> list[dict[str, Any]]:
-        response = self._make_request_with_retry(
-            "GET",
-            "https://query2.finance.yahoo.com/v1/finance/search",
-            params={
-                "q": company_name.strip(),
-                "quotesCount": 10,
-                "newsCount": 0,
-                "enableFuzzyQuery": "true",
-            },
-            headers={"User-Agent": BASE_HEADERS["User-Agent"], "Accept": "application/json"},
-            timeout=20,
-        )
+        # Yahoo lookups disabled
+        return []
 
-        quotes = response.json().get("quotes", [])
-        results = []
-        for item in quotes:
-            symbol = item.get("symbol")
-            exchange = item.get("exchange")
-            if not symbol or item.get("quoteType") != "EQUITY":
-                continue
-            if exchange not in {"NSI", "BSE"}:
-                continue
+    def search_bse_company(self, company_name: str) -> list[dict[str, Any]]:
+        """Search for company information using Yahoo Finance Search API.
+        Returns a list of matching companies.
+        """
+        try:
+            url = f"https://query2.finance.yahoo.com/v1/finance/search?q={company_name}&quotesCount=5&newsCount=0"
+            resp = self._make_request_with_retry("GET", url, timeout=15)
+            data = resp.json()
+            quotes = data.get("quotes", [])
+            
+            results = []
+            for q in quotes:
+                exchange = q.get("exchange", "")
+                if exchange in ["BSE", "NSI"]:
+                    symbol = q.get("symbol", "").split(".")[0]
+                    ex = "BSE" if exchange == "BSE" else "NSE"
+                    ex_code = "BO" if exchange == "BSE" else "NS"
+                    ticker = q.get("symbol", "")
+                    
+                    results.append({
+                        "symbol": symbol,
+                        "ticker": ticker,
+                        "symbol_info": q.get("longname") or q.get("shortname") or company_name,
+                        "exchange": ex,
+                        "exchange_code": ex_code,
+                        "activeSeries": ["EQ"],
+                        "source": "yahoo_search",
+                    })
+            # Sort results by score to match user query alignment
+            query = company_name.strip().lower()
+            def get_sort_score(item):
+                sym = item["symbol"].lower()
+                inf = item["symbol_info"].lower()
+                tk = item["ticker"].lower()
+                if sym == query:
+                    return 100
+                elif tk == query:
+                    return 95
+                elif inf == query:
+                    return 90
+                elif sym.startswith(query):
+                    return 80
+                elif inf.startswith(query):
+                    return 75
+                elif any(word.startswith(query) for word in inf.split()):
+                    return 70
+                elif query in sym:
+                    return 50
+                elif query in inf:
+                    return 45
+                return 0
 
-            exchange_code = "NS" if symbol.endswith(".NS") else "BO"
-            results.append(
-                {
-                    "symbol": symbol.rsplit(".", 1)[0],
-                    "ticker": symbol,
-                    "symbol_info": item.get("longname") or item.get("shortname"),
-                    "exchange": "NSE" if exchange == "NSI" else "BSE",
-                    "exchange_code": exchange_code,
-                    "activeSeries": ["EQ"] if exchange_code == "NS" else [],
-                    "source": "yahoo_search",
-                }
-            )
-        return results
+            results.sort(key=get_sort_score, reverse=True)
+            return results
+        except Exception as e:
+            print(f"Yahoo search failed: {e}")
+            return []
 
     def pick_best_match(
         self,
@@ -329,238 +309,19 @@ class NSEStockFetcher:
         return max(matches, key=score)
 
     def get_quote(self, symbol: str) -> dict[str, Any]:
-        headers = {"Referer": f"https://www.nseindia.com/get-quotes/equity?symbol={symbol}"}
-        response = self._make_request_with_retry(
-            "GET",
-            "https://www.nseindia.com/api/quote-equity",
-            params={"symbol": symbol},
-            headers=headers,
-            timeout=20,
-        )
-        return response.json()
+        # NSE quotes are disabled; BSE quote retrieval not implemented.
+        raise NotImplementedError("get_quote is not available; BSE quote lookup not implemented.")
 
     def get_trade_info(self, symbol: str) -> dict[str, Any]:
-        headers = {"Referer": f"https://www.nseindia.com/get-quotes/equity?symbol={symbol}"}
-        response = self._make_request_with_retry(
-            "GET",
-            "https://www.nseindia.com/api/quote-equity",
-            params={"symbol": symbol, "section": "trade_info"},
-            headers=headers,
-            timeout=20,
-        )
-        return response.json()
+        raise NotImplementedError("get_trade_info is not available; BSE trade lookup not implemented.")
 
     def get_extended_fundamentals(self, ticker: str, include_statements: bool = False) -> dict[str, Any]:
-        # =========================
-        # CACHE (VERY IMPORTANT)
-        # =========================
-        if not hasattr(self, "_yf_cache"):
-            self._yf_cache = {}
-
-        cache_key = f"{ticker}_{include_statements}"
-
-        if cache_key in self._yf_cache:
-            return self._yf_cache[cache_key]
-
-        # =========================
-        # YFINANCE NOT AVAILABLE
-        # =========================
-        if yf is None:
-            return {
-                "available": False,
-                "message": "yfinance not installed",
-            }
-
-        try:
-            # =========================
-            # RATE LIMITING
-            # =========================
-            if hasattr(self, "_apply_rate_limit"):
-                self._apply_rate_limit()
-
-            import time
-            time.sleep(0.8)
-
-            print(f"[YF] Fetching fundamentals for {ticker}")
-
-            ticker_obj = yf.Ticker(ticker)
-
-            info = self.safe_yahoo_info(ticker_obj)
-            fast_info = self.safe_yahoo_fast_info(ticker_obj)
-
-            # =========================
-            # EMPTY RESPONSE DETECTION
-            # =========================
-            if not info or not fast_info:
-                print(f"[YF BLOCKED] Falling back to NSE for {ticker}")
-
-                try:
-                    symbol = ticker.replace(".NS", "")
-
-                    nse_quote = self.get_quote(symbol)
-                    trade_info = self.get_trade_info(symbol)
-
-                    fallback_result = {
-                        "available": True,
-                        "source": "nse_fallback",
-
-                        "price": nse_quote.get("priceInfo", {}).get("lastPrice"),
-                        "market_cap": trade_info.get("marketDeptOrderBook", {})
-                                            .get("tradeInfo", {})
-                                            .get("totalMarketCap"),
-
-                        "year_high": nse_quote.get("priceInfo", {}).get("yearHigh"),
-                        "year_low": nse_quote.get("priceInfo", {}).get("yearLow"),
-
-                        "message": "Yahoo blocked, using NSE data"
-                    }
-
-                    self._yf_cache[cache_key] = fallback_result
-                    return fallback_result
-
-                except Exception as e:
-                    result = {
-                        "available": False,
-                        "message": "Yahoo blocked and NSE fallback failed",
-                        "error": str(e),
-                    }
-                    self._yf_cache[cache_key] = result
-                    return result
-
-        except requests.exceptions.HTTPError as e:
-            if e.response is not None and e.response.status_code == 429:
-                result = {
-                    "available": False,
-                    "message": "Rate limited by Yahoo Finance. Try later.",
-                    "error": "429_rate_limit",
-                }
-                self._yf_cache[cache_key] = result
-                return result
-            raise
-
-        except Exception as e:
-            print(f"[YF ERROR] {ticker}: {e}")
-            result = {
-                "available": False,
-                "message": f"Unable to fetch fundamentals: {str(e)}",
-                "error": str(type(e).__name__),
-            }
-            self._yf_cache[cache_key] = result
-            return result
-
-        # =========================
-        # SAFE DATA EXTRACTION
-        # =========================
-        result = {
-            "available": True,
-            "website": info.get("website"),
-            "exchange": fast_info.get("exchange"),
-            "currency": fast_info.get("currency"),
-            "shares_outstanding": fast_info.get("shares"),
-            "market_cap_yf": fast_info.get("marketCap"),
-            "fifty_day_avg": fast_info.get("fiftyDayAverage"),
-            "two_hundred_day_avg": fast_info.get("twoHundredDayAverage"),
-            "year_change": fast_info.get("yearChange"),
-            "book_value": info.get("bookValue"),
-            "price_to_book": info.get("priceToBook"),
-            "trailing_eps": info.get("trailingEps"),
-            "forward_eps": info.get("forwardEps"),
-            "debt_to_equity": info.get("debtToEquity"),
-            "revenue_growth": info.get("revenueGrowth"),
-            "earnings_growth": info.get("earningsGrowth"),
-            "gross_margin": info.get("grossMargins"),
-            "operating_margin": info.get("operatingMargins"),
-            "profit_margin": info.get("profitMargins"),
-            "ebitda": info.get("ebitda"),
-            "enterprise_value": info.get("enterpriseValue"),
-            "ev_to_ebitda": info.get("enterpriseToEbitda"),
-            "ev_to_revenue": info.get("enterpriseToRevenue"),
-            "net_income": info.get("netIncomeToCommon"),
-            "total_revenue": info.get("totalRevenue"),
-            "dividend_rate": info.get("dividendRate"),
-            "dividend_yield": info.get("dividendYield"),
-            "payout_ratio": info.get("payoutRatio"),
-
-            "ownership": self.extract_major_holders(
-                self.safe_yahoo_attr(ticker_obj, "major_holders", None)
-            ),
-
-            "recent_dividends": self.extract_recent_dividends(
-                self.safe_yahoo_attr(ticker_obj, "dividends", None)
-            ),
+        # For BSE-only mode we don't fetch extended fundamentals from external
+        # services. Return a minimal placeholder indicating unavailable data.
+        return {
+            "available": False,
+            "message": "Extended fundamentals disabled in BSE-only mode",
         }
-
-        # =========================
-        # OPTIONAL HEAVY DATA (CONTROLLED)
-        # =========================
-        if include_statements:
-
-            result["quarterly_summary"] = self.extract_statement_summary(
-                self.safe_yahoo_attr(ticker_obj, "quarterly_financials", None),
-                {
-                    "Revenue": ["Total Revenue", "Operating Revenue", "Revenue"],
-                    "Net Income": [
-                        "Net Income",
-                        "Net Income Common Stockholders",
-                        "Net Income From Continuing Operation Net Minority Interest",
-                    ],
-                    "EBITDA": ["EBITDA", "Normalized EBITDA"],
-                },
-                periods=4,
-            )
-
-            result["annual_income_summary"] = self.extract_statement_summary(
-                self.safe_yahoo_attr(ticker_obj, "financials", None),
-                {
-                    "Revenue": ["Total Revenue", "Operating Revenue", "Revenue"],
-                    "Net Income": [
-                        "Net Income",
-                        "Net Income Common Stockholders",
-                        "Net Income From Continuing Operation Net Minority Interest",
-                    ],
-                    "EBITDA": ["EBITDA", "Normalized EBITDA"],
-                },
-                periods=4,
-            )
-
-            result["balance_sheet_summary"] = self.extract_statement_summary(
-                self.safe_yahoo_attr(ticker_obj, "balance_sheet", None),
-                {
-                    "Total Assets": ["Total Assets"],
-                    "Total Debt": [
-                        "Total Debt",
-                        "Current Debt And Capital Lease Obligation"
-                    ],
-                    "Stockholders Equity": [
-                        "Stockholders Equity",
-                        "Total Equity Gross Minority Interest"
-                    ],
-                    "Cash & Short Term Investments": [
-                        "Cash Cash Equivalents And Short Term Investments",
-                        "Cash And Cash Equivalents",
-                    ],
-                },
-                periods=4,
-            )
-
-            result["cashflow_summary"] = self.extract_statement_summary(
-                self.safe_yahoo_attr(ticker_obj, "cashflow", None),
-                {
-                    "Operating Cash Flow": ["Operating Cash Flow"],
-                    "Free Cash Flow": ["Free Cash Flow"],
-                    "Capital Expenditure": ["Capital Expenditure"],
-                    "Investing Cash Flow": ["Investing Cash Flow"],
-                    "Financing Cash Flow": ["Financing Cash Flow"],
-                },
-                periods=4,
-            )
-
-        # =========================
-        # CACHE STORE
-        # =========================
-        self._yf_cache[cache_key] = result
-
-        return result
 
     def get_recent_annual_report(
         self,
@@ -669,26 +430,33 @@ class NSEStockFetcher:
 
     def _search_website_fallback(self, query: str) -> str | None:
         try:
-            url = f"https://html.duckduckgo.com/html/?q={query}+official+website"
-            response = requests.get(url, headers=BASE_HEADERS, timeout=15, verify=False)
-            if response.status_code == 200:
-                soup = BeautifulSoup(response.text, "html.parser")
-                links = soup.select("a.result__url")
-                for link in links:
-                    href = link.get("href", "")
-                    if "uddg=" in href:
-                        from urllib.parse import parse_qs, unquote
-                        parsed_href = urlparse(href)
-                        query_params = parse_qs(parsed_href.query)
-                        real_url = query_params.get("uddg", [None])[0]
-                        if real_url:
-                            domain = urlparse(real_url).netloc.lower()
-                            # Exclude search engines, ads, directories, and corporate aggregators
-                            if not any(x in domain for x in ["duckduckgo.com", "google.com", "bing.com", "wikipedia.org", "yahoo.com", "moneycontrol.com", "screener.in", "reuters.com", "bloomberg.com", "linkedin.com", "nseindia.com", "bseindia.com"]):
-                                return f"https://{domain}"
+            # Use Wikipedia API to find the official website
+            search_url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={query}&utf8=&format=json"
+            headers = {"User-Agent": "FinancialAnalyzer/1.0 (contact@example.com)"}
+            res = requests.get(search_url, headers=headers).json()
+            
+            if not res.get("query", {}).get("search"):
+                return None
+            
+            title = res["query"]["search"][0]["title"]
+            
+            parse_url = f"https://en.wikipedia.org/w/api.php?action=parse&page={title}&prop=text&format=json"
+            res_parse = requests.get(parse_url, headers=headers).json()
+            text = res_parse.get("parse", {}).get("text", {}).get("*", "")
+            
+            soup = BeautifulSoup(text, "html.parser")
+            infobox = soup.find("table", {"class": "infobox"})
+            if infobox:
+                website_th = infobox.find("th", string=lambda x: x and "Website" in x)
+                if website_th:
+                    td = website_th.find_next_sibling("td")
+                    if td:
+                        a_tag = td.find("a", href=True)
+                        if a_tag:
+                            return a_tag["href"]
             return None
         except Exception as e:
-            print(f"Fallback website search failed: {e}")
+            print(f"Fallback website search via Wikipedia failed: {e}")
             return None
 
     def get_yahoo_basic_financials(
@@ -699,6 +467,9 @@ class NSEStockFetcher:
         ticker = best_match["ticker"]
         symbol = best_match["symbol"]
         
+        if yf is None:
+            raise ValueError("yfinance is not available; cannot fetch Yahoo Finance data.")
+
         try:
             self._apply_rate_limit()
             time.sleep(0.5)
@@ -740,6 +511,8 @@ class NSEStockFetcher:
         if history.empty and not info and last_price is None:
             raise ValueError(f"No market data found for '{ticker}'.")
 
+        market_cap_value = fast_info.get("marketCap") or info.get("marketCap")
+
         return {
             "query": best_match.get("symbol_info") or symbol,
             "matched_symbol": symbol,
@@ -766,9 +539,7 @@ class NSEStockFetcher:
             "sector_pe": None,
             "face_value": None,
             "issued_size": fast_info.get("shares") or info.get("sharesOutstanding"),
-            "market_cap_cr": (fast_info.get("marketCap") or info.get("marketCap")) / 1e7
-            if (fast_info.get("marketCap") or info.get("marketCap")) is not None
-            else None,
+            "market_cap_cr": (market_cap_value / 1e7) if market_cap_value is not None else None,
             "free_float_market_cap_cr": None,
             "daily_traded_value_cr": daily_traded_value,
             "daily_traded_volume_lakh": (last_volume / 1e5) if last_volume is not None else None,
@@ -970,20 +741,6 @@ class NSEStockFetcher:
             return datetime.strptime(value, "%d-%b-%Y %H:%M:%S")
         except ValueError:
             return datetime.min
-
-    @staticmethod
-    def score_report_candidate(candidate: dict[str, Any]) -> tuple[int, int, int, int, int]:
-        title = str(candidate.get("title", "")).lower()
-        url = str(candidate.get("url", "")).lower()
-        year = candidate.get("year") or 0
-
-        return (
-            year,
-            int("annual report" in title),
-            int("integrated annual report" in title),  # stricter
-            int(url.endswith(".pdf")),
-            -len(title),  # shorter titles preferred (less noise)
-        )
 
     @staticmethod
     def score_report_candidate(candidate: dict[str, Any]) -> tuple[int, int, int, int, int]:

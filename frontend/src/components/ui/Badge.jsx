@@ -1,5 +1,3 @@
-import React from 'react';
-
 const Badge = ({
   children,
   variant = 'neutral', // 'neutral' | 'success' | 'warning' | 'error' | 'accent'

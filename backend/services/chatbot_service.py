@@ -38,6 +38,7 @@ class ChatbotService:
         self,
         query: str,
         context: str,
+        market_context: str = "",
     ) -> str:
 
         logger.info(
@@ -45,9 +46,14 @@ class ChatbotService:
             f"for query: {query}"
         )
 
+        if not context or not context.strip():
+            if not market_context or not market_context.strip():
+                return "No relevant context was found in the annual report database for this query. Please make sure that the company report has been fully discovered and processed."
+
         prompt = self.build_prompt(
             query=query,
             context=context,
+            market_context=market_context,
         )
 
         try:
@@ -77,14 +83,19 @@ class ChatbotService:
         self,
         query: str,
         context: str,
+        market_context: str = "",
     ) -> str:
+
+        market_section = ""
+        if market_context and market_context.strip():
+            market_section = f"\n==================================================\nREAL-TIME MARKET DATA (Use for pricing, valuation, market queries)\n==================================================\n{market_context}\n"
 
         return f"""
 You are an expert financial analyst and
 annual report research assistant.
 
 Your job is to answer ONLY using the
-provided annual report context.
+provided context.
 
 IMPORTANT RULES:
 
@@ -92,7 +103,7 @@ IMPORTANT RULES:
 2. Do NOT invent financial data.
 3. If information is unavailable,
    clearly say:
-   "The annual report does not provide
+   "The provided context does not provide
     sufficient information."
 
 4. Keep responses:
@@ -114,12 +125,16 @@ IMPORTANT RULES:
    - cash flow
    highlight warning signs clearly.
 
+7. For questions about stock price, market cap, P/E ratio,
+   or current market performance, explicitly use the 
+   REAL-TIME MARKET DATA provided below.
+
 ==================================================
 ANNUAL REPORT CONTEXT
 ==================================================
 
 {context}
-
+{market_section}
 ==================================================
 USER QUESTION
 ==================================================

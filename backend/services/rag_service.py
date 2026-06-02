@@ -75,8 +75,9 @@ class RAGService:
             )
         )
 
-        if section_filter:
-            detected_section = section_filter
+        # Do not restrict vector search by keyword-detected section.
+        # Restrict ONLY if the user explicitly requested a section filter.
+        db_section = section_filter
 
         # -----------------------------------------------------
         # GENERATE QUERY EMBEDDING
@@ -93,15 +94,33 @@ class RAGService:
         # VECTOR SEARCH
         # -----------------------------------------------------
 
+        # Increase top_k for database retrieval to allow for text-based deduplication
+        retrieval_k = max(15, top_k * 2)
+
         search_results = (
             self.chroma_service.search(
                 query_embedding=query_embedding,
                 company_name=company_name,
                 year=year,
-                section=detected_section,
-                top_k=top_k,
+                section=db_section,
+                top_k=retrieval_k,
             )
         )
+
+        # -----------------------------------------------------
+        # DEDUPLICATE CHUNKS BY TEXT CONTENT
+        # -----------------------------------------------------
+
+        seen_texts = set()
+        unique_results = []
+        for res in search_results:
+            normalized_text = res.get("text", "").strip().lower()
+            text_fingerprint = normalized_text[:150]
+            if text_fingerprint not in seen_texts:
+                seen_texts.add(text_fingerprint)
+                unique_results.append(res)
+
+        search_results = unique_results[:top_k]
 
         # -----------------------------------------------------
         # BUILD CONTEXT
@@ -304,6 +323,9 @@ Page: {page_number}
                         result.get(
                             "page_number"
                         ),
+
+                    "text":
+                        result.get("text"),
 
                     "similarity_score":
                         round(

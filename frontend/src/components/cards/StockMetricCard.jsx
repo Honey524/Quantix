@@ -1,18 +1,26 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { 
   FiTrendingUp, 
   FiTrendingDown, 
   FiBriefcase, 
-  FiCompass, 
   FiDollarSign, 
   FiFileText, 
   FiGrid, 
-  FiActivity, 
-  FiPercent,
-  FiBookOpen
+  FiActivity,
 } from 'react-icons/fi';
 import Card from '../ui/Card';
 import Badge from '../ui/Badge';
+
+const StatBlock = ({ label, value }) => (
+  <div className="bg-zinc-900/40 border border-zinc-900 hover:border-zinc-800/80 rounded-xl p-4 flex flex-col justify-between min-h-[74px] transition-all">
+    <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider block mb-1.5">
+      {label}
+    </span>
+    <span className="text-sm font-semibold text-zinc-200 font-sans tracking-tight leading-none">
+      {value}
+    </span>
+  </div>
+);
 
 const StockMetricCard = ({ stockData }) => {
   const [activeTab, setActiveTab] = useState('fundamentals'); 
@@ -66,17 +74,6 @@ const StockMetricCard = ({ stockData }) => {
       </div>
     );
   };
-
-  const StatBlock = ({ label, value }) => (
-    <div className="bg-zinc-900/40 border border-zinc-900 hover:border-zinc-800/80 rounded-xl p-4 flex flex-col justify-between min-h-[74px] transition-all">
-      <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider block mb-1.5">
-        {label}
-      </span>
-      <span className="text-sm font-semibold text-zinc-200 font-sans tracking-tight leading-none">
-        {value}
-      </span>
-    </div>
-  );
 
   // Price Graph SVG Helper
   const renderHistoryGraph = () => {

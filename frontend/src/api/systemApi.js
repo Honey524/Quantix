@@ -38,3 +38,22 @@ export const getStockData = async (symbol) => {
   });
   return response.data;
 };
+
+export const runScreenerScan = async (query, filters, limit = 50, offset = 0) => {
+  const response = await api.post('/screener/scan', {
+    query: query,
+    filters: filters,
+    limit,
+    offset,
+  });
+  return response.data;
+};
+
+export const parseScreenerQuery = async (query) => {
+  const response = await api.post('/screener/parse-query', {
+    query: query
+  }, {
+    timeout: 4000,
+  });
+  return response.data;
+};

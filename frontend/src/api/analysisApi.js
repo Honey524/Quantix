@@ -5,10 +5,11 @@ export const getAvailableSections = async () => {
   return response.data;
 };
 
-export const analyzeSection = async (companyName, year, section) => {
+export const analyzeSection = async (companyName, year, ticker, section) => {
   const response = await api.post('/analyze-section', {
     company_name: companyName,
     year: year,
+    ticker: ticker,
     section: section,
   });
   return response.data;

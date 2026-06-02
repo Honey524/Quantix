@@ -44,7 +44,7 @@ const Search = () => {
       {/* Title Header */}
       <div className="space-y-1.5">
         <h2 className="text-2xl font-bold tracking-tight text-zinc-100 font-sans">
-          Corporate Research Registry
+          Quantix Corporate Registry
         </h2>
         <p className="text-xs text-zinc-500 font-mono">
           DIRECT FILE SYSTEMS INDEX • {companiesList.length} REPORTS VECTORIZED
