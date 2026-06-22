@@ -75,3 +75,4 @@ You can use the provided startup script to launch both the frontend and backend 
 
 ## License
 MIT License
+# Quantix
